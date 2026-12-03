@@ -312,6 +312,43 @@ async function isPublishedAsset(
   return segments.some(segment => segment.storage_path === expectedReference);
 }
 
+// Admin export: any stored asset that really belongs to a broadcast row can be
+// downloaded, whether that row is published, a draft, or currently live. The
+// public playback path keeps its own published-only gate.
+async function isAdminExportableAsset(
+  supabaseUrl: string,
+  publishableKey: string,
+  programId: string,
+  sessionId: string,
+  kind: string,
+  segmentIndex: number | null,
+  format: string
+) {
+  const expected = expectedAsset(kind, programId, sessionId, segmentIndex);
+  if (!expected || !FORMAT_PATTERN.test(format)) return false;
+  const expectedReference = cloudinaryReference(expected.publicId, format);
+  if (kind === "recording") {
+    const programUrl = new URL("/rest/v1/live_audio_programs", supabaseUrl);
+    programUrl.search = new URLSearchParams({
+      select: "id,recording_path",
+      id: "eq." + programId,
+      limit: "1"
+    }).toString();
+    const programs = await queryRows(programUrl, publishableKey);
+    return programs.length > 0 && programs[0].recording_path === expectedReference;
+  }
+  const segmentUrl = new URL("/rest/v1/live_audio_segments", supabaseUrl);
+  segmentUrl.search = new URLSearchParams({
+    select: "storage_path",
+    program_id: "eq." + programId,
+    session_id: "eq." + sessionId,
+    segment_index: "eq." + segmentIndex,
+    limit: "1"
+  }).toString();
+  const segments = await queryRows(segmentUrl, publishableKey);
+  return segments.some(segment => segment.storage_path === expectedReference);
+}
+
 Deno.serve(async request => {
   const origin = request.headers.get("origin") || "";
   if (!origin || !getAllowedOrigins().has(origin)) {
@@ -440,6 +477,39 @@ Deno.serve(async request => {
       return jsonResponse({
         url: "https://res.cloudinary.com/" + encodeURIComponent(config.cloud_name) +
           "/video/authenticated/s--" + signature + "--/" + assetPath
+      }, 200, origin);
+    }
+
+    if (action === "resolve-download-url") {
+      // Admin-only (guarded above by verifyAdmin): export drafts and live
+      // assets too, but only when the reference is the row's own stored audio.
+      const programId = String(body.programId || "");
+      const sessionId = String(body.sessionId || "");
+      const kind = String(body.kind || "");
+      const segmentIndex = body.segmentIndex == null ? null : Number(body.segmentIndex);
+      const format = String(body.format || "").toLowerCase();
+      const expected = expectedAsset(kind, programId, sessionId, segmentIndex);
+      if (!validAudioIds(programId, sessionId) || !expected || !FORMAT_PATTERN.test(format)) {
+        return jsonResponse({ error: "This audio is not stored for that broadcast." }, 404, origin);
+      }
+      const exportable = await isAdminExportableAsset(
+        supabaseUrl,
+        publishableKey,
+        programId,
+        sessionId,
+        kind,
+        segmentIndex,
+        format
+      );
+      if (!exportable) return jsonResponse({ error: "This audio is not stored for that broadcast." }, 404, origin);
+      const config = await getCloudinaryConfig(supabaseUrl, serviceRoleKey);
+      if (!config) return jsonResponse({ error: "Cloudinary audio storage is not connected." }, 404, origin);
+      const signature = await cloudinaryDeliverySignature(config, expected.publicId, format);
+      const assetPath = expected.publicId.split("/").map(encodeURIComponent).join("/") + "." + format;
+      return jsonResponse({
+        url: "https://res.cloudinary.com/" + encodeURIComponent(config.cloud_name) +
+          "/video/authenticated/s--" + signature + "--/" + assetPath,
+        format
       }, 200, origin);
     }
 
