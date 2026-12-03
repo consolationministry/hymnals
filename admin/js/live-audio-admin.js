@@ -11,15 +11,18 @@ import {
   uploadAdminLiveAudioSegment,
   uploadAdminLiveAudioRecording,
   uploadAdminLiveAudioImage,
-  uploadAdminLiveAudioFile
-} from "./live-audio-admin-data.js?v=2";
+  uploadAdminLiveAudioFile,
+  resolveAdminLiveAudioDownloadUrl,
+  liveAudioExportFilename
+} from "./live-audio-admin-data.js?v=3";
 
 // Audio file the admin picked in the details form. It uploads when the form is saved.
 let pendingAudioFile = null;
 import { createLiveAudioId, subscribeLiveAudioBursts } from "../../js/live-audio-realtime.js";
-import { startLiveAudioRecording } from "../../js/live-audio-recording.js?v=2";
-import { AUDIO_CONTROL_SPECS, AUDIO_PRESETS, createLiveAudioMicEngine, DEFAULT_AUDIO_SETTINGS, startLiveAudioPublisher } from "../../js/live-audio-webrtc.js?v=4";
+import { startLiveAudioRecording } from "../../js/live-audio-recording.js?v=3";
+import { AUDIO_CONTROL_SPECS, AUDIO_PRESETS, createLiveAudioMicEngine, DEFAULT_AUDIO_SETTINGS, startLiveAudioPublisher } from "../../js/live-audio-webrtc.js?v=5";
 import { buildWaveformBars, getWaveformDisplayGain, scaleWaveformBars } from "./live-audio-waveform.js";
+import { parseCloudinaryLiveAudioReference } from "../../js/cloudinary-live-audio.js";
 
 let activeTab = "programs";
 let editingId = null;
@@ -58,8 +61,27 @@ let studioRefreshTimer = null;
 let studioClockTimer = null;
 let studioVisible = false;
 let availableMicrophones = [];
-let selectedMicrophoneId = "";
+const MIC_STORAGE_KEY = "consolation-live-audio-mic";
+function readSavedMicrophoneId() {
+  try {
+    const saved = window.localStorage.getItem(MIC_STORAGE_KEY);
+    return typeof saved === "string" ? saved : "";
+  } catch (error) {
+    return "";
+  }
+}
+function saveMicrophoneId(deviceId) {
+  try {
+    if (deviceId) window.localStorage.setItem(MIC_STORAGE_KEY, deviceId);
+    else window.localStorage.removeItem(MIC_STORAGE_KEY);
+  } catch (error) {
+    // Private mode or storage disabled: the choice still holds for this session.
+  }
+}
+let selectedMicrophoneId = typeof window === "undefined" ? "" : readSavedMicrophoneId();
 let microphoneScanPending = false;
+let microphoneWatcherBound = false;
+let exportingAudio = false;
 
 function escapeHtml(value) {
   return String(value == null ? "" : value).replace(/[&<>"']/g, character => ({
@@ -256,6 +278,56 @@ function renderStats(data) {
   ).join("") + "</section>";
 }
 
+function directAudioDownloadUrl(reference) {
+  const raw = String(reference || "").trim();
+  if (!/^https?:\/\//i.test(raw)) return "";
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== "https:") return "";
+    return url.href;
+  } catch (error) {
+    return "";
+  }
+}
+
+// A row can be exported whenever its stored audio really resolves to a file.
+// This is deliberately not gated on status: drafts and unpublished rows are
+// exportable too. Only an empty or unplayable reference blocks the button.
+function programAudioExportState(program) {
+  const reference = String(program && program.recordingPath || "").trim();
+  if (!reference) return { show: false, enabled: false, reason: "", direct: "", extension: "" };
+  const direct = directAudioDownloadUrl(reference);
+  if (direct) {
+    const path = direct.split("#")[0].split("?")[0];
+    const extension = (path.split(".").pop() || "webm").toLowerCase();
+    return { show: true, enabled: true, reason: "", direct, extension };
+  }
+  const asset = parseCloudinaryLiveAudioReference(reference);
+  if (!asset) {
+    return {
+      show: true,
+      enabled: false,
+      reason: "The stored audio reference for this broadcast is not a playable Cloudinary recording, so it cannot be exported.",
+      direct: "",
+      extension: ""
+    };
+  }
+  return { show: true, enabled: true, reason: "", direct: "", extension: String(asset.format || "webm").toLowerCase() };
+}
+
+function renderProgramExportButton(program) {
+  const state = programAudioExportState(program);
+  if (!state.show) return "";
+  const title = escapeHtml(program.title || "this broadcast");
+  if (!state.enabled) {
+    return '<button class="button button-secondary" type="button" disabled title="' + escapeHtml(state.reason) +
+      '" aria-label="Export is unavailable for ' + title + ': ' + escapeHtml(state.reason) + '">Export</button>';
+  }
+  return '<button class="button button-secondary" type="button" data-action="audio-admin-export-programme" data-id="' +
+    escapeHtml(program.id) + '" title="Download the stored audio for this broadcast" aria-label="Export audio for ' +
+    title + '">Export</button>';
+}
+
 function renderProgramRows(data) {
   const programs = data.programs.filter(program =>
     activeTab === "drafts" ? program.status === "draft" :
@@ -287,6 +359,7 @@ function renderProgramRows(data) {
         (program.status === "draft"
           ? '<button class="button button-secondary" type="button" data-action="audio-admin-publish" data-id="' + escapeHtml(program.id) + '">Publish</button>'
           : "") +
+        renderProgramExportButton(program) +
         '<button class="button button-secondary audio-admin-delete" type="button" data-action="audio-admin-delete" data-id="' +
         escapeHtml(program.id) + '" aria-label="Delete ' + escapeHtml(program.title) + '">' + icon("trash") + "</button>" +
         "</div></td></tr>";
@@ -747,6 +820,7 @@ function renderLiveAudioContent() {
     '<button class="button button-secondary audio-admin-back" type="button" data-action="navigate" data-view="dashboard">' + icon("back") + "Back to admin dashboard</button></div>" +
     renderStats(cachedData) + tabs + '<div class="audio-admin-toolbar"><div><h2>' + title + '</h2><p>Programme details, microphone setup, and WebRTC broadcast control.</p></div>' +
     '<div class="audio-admin-toolbar-actions">' +
+    '<button class="button button-secondary" type="button" data-action="audio-admin-export-audio-all" aria-label="Export the audio of every broadcast that has stored audio"><span data-export-all-label>Export all audio</span></button>' +
     (activeTab === "drafts" ? '<button class="button button-secondary" type="button" data-action="audio-admin-export">Export drafts</button>' : "") +
     '<button class="button button-primary" type="button" data-action="audio-admin-new">' + icon("radio") + "Go live</button></div></div>" +
     (activeBroadcaster ? '<div class="audio-live-admin-banner" role="status"><span class="live-dot"></span><span>Broadcast is live. Keep this browser tab open while streaming.</span><button class="audio-admin-open-studio" type="button" data-action="audio-admin-open-studio">Open control room</button></div>' : "") +
@@ -946,13 +1020,29 @@ function updateMeter() {
   activeMicFrame = requestAnimationFrame(updateMeter);
 }
 
+// A newly plugged USB interface must appear without reloading, and labels only
+// become readable after permission, so the list is re-read once a device is on.
+function bindMicrophoneWatcher() {
+  if (microphoneWatcherBound || typeof navigator === "undefined" || !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.addEventListener !== "function") return;
+  navigator.mediaDevices.addEventListener("devicechange", () => {
+    void refreshMicrophoneOptions();
+    const status = document.querySelector("[data-audio-mic-status]");
+    if (status && !activeMicEngine) status.textContent = "Audio devices changed. Pick the interface you want to use.";
+  });
+  microphoneWatcherBound = true;
+}
+
 async function ensureMicEngine() {
   if (activeMicEngine) return activeMicEngine;
   activeMicEngine = await createLiveAudioMicEngine({ settings: audioSettings, deviceId: selectedMicrophoneId });
   const status = document.querySelector("[data-audio-mic-status]");
-  if (status) status.textContent = activeMicEngine.pitchAvailable
-    ? "Microphone is on. Speak to check your voice and waveform."
-    : "Microphone is on. EQ and level work; pitch shift is not supported in this browser.";
+  if (status) {
+    const base = activeMicEngine.pitchAvailable
+      ? "Microphone is on. Speak to check your voice and waveform."
+      : "Microphone is on. EQ and level work; pitch shift is not supported in this browser.";
+    status.textContent = activeMicEngine.captureLabel ? base + " " + activeMicEngine.captureLabel : base;
+  }
   const startButton = document.querySelector('[data-action="audio-admin-mic-test"]');
   const stopButton = document.querySelector('[data-action="audio-admin-mic-stop"]');
   const readyStatus = document.querySelector("[data-audio-ready-status]");
@@ -962,6 +1052,8 @@ async function ensureMicEngine() {
     readyStatus.classList.add("is-ready");
     readyStatus.innerHTML = '<span class="audio-status-dot"></span>Microphone is working';
   }
+  bindMicrophoneWatcher();
+  // Permission has now been granted, so device labels are finally readable.
   void refreshMicrophoneOptions();
   updateMeter();
   return activeMicEngine;
@@ -1012,6 +1104,87 @@ function downloadDrafts() {
   link.download = "consolation-audio-drafts.json";
   link.click();
   URL.revokeObjectURL(url);
+}
+
+function audioExportDelay(ms) {
+  return new Promise(resolve => window.setTimeout(resolve, ms));
+}
+
+async function saveAudioExport(program) {
+  const state = programAudioExportState(program);
+  if (!state.enabled) throw new Error(state.reason || "This broadcast has no exportable audio.");
+  const filename = liveAudioExportFilename(program, state.extension || "webm");
+  // Already-public file: download it straight, no signing round trip.
+  const href = state.direct || await resolveAdminLiveAudioDownloadUrl(program.recordingPath);
+  if (!href) throw new Error("This broadcast has no exportable audio.");
+  let blob;
+  try {
+    const response = await fetch(href, { credentials: "omit" });
+    if (!response.ok) throw new Error("The audio file could not be downloaded (" + response.status + ").");
+    blob = await response.blob();
+  } catch (error) {
+    if (error && error.message === "Failed to fetch") {
+      throw new Error("The browser blocked the audio download. Allow res.cloudinary.com and try again.");
+    }
+    throw error;
+  }
+  if (!blob || !blob.size) throw new Error("The audio file came back empty.");
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.rel = "noopener";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+  return filename;
+}
+
+async function exportProgrammeAudio(programId) {
+  const program = cachedData && cachedData.programs.find(item => item.id === programId);
+  if (!program) {
+    toast("That broadcast is no longer in the list.");
+    return;
+  }
+  try {
+    const filename = await saveAudioExport(program);
+    toast("Saved " + filename);
+  } catch (error) {
+    toast(error.message || "The audio could not be exported.");
+  }
+}
+
+async function exportAllProgrammeAudio(button) {
+  if (exportingAudio) return;
+  const programs = (cachedData ? cachedData.programs : []).filter(item => programAudioExportState(item).enabled);
+  if (!programs.length) {
+    toast("There is no stored broadcast audio to export yet.");
+    return;
+  }
+  exportingAudio = true;
+  const label = button ? button.querySelector("[data-export-all-label]") : null;
+  if (button) button.disabled = true;
+  let saved = 0;
+  const failed = [];
+  try {
+    for (let index = 0; index < programs.length; index += 1) {
+      if (label) label.textContent = "Exporting " + (index + 1) + " of " + programs.length;
+      try {
+        await saveAudioExport(programs[index]);
+        saved += 1;
+      } catch (error) {
+        failed.push((programs[index].title || "broadcast") + ": " + (error.message || "could not be saved"));
+      }
+      if (index < programs.length - 1) await audioExportDelay(700);
+    }
+  } finally {
+    exportingAudio = false;
+    if (button) button.disabled = false;
+    if (label) label.textContent = "Export all audio";
+  }
+  toast("Saved " + saved + " of " + programs.length + " audio file" + (programs.length === 1 ? "" : "s") +
+    (failed.length ? ". Skipped " + failed.length + ", first: " + failed[0] : "."));
 }
 
 async function beginBroadcast(programId, recordBroadcast) {
@@ -1483,6 +1656,14 @@ export async function handleLiveAudioAdminAction(button) {
     } catch (error) { toast(error.message || "The broadcast could not be deleted."); }
     return true;
   }
+  if (action === "audio-admin-export-programme") {
+    await exportProgrammeAudio(button.dataset.id);
+    return true;
+  }
+  if (action === "audio-admin-export-audio-all") {
+    await exportAllProgrammeAudio(button);
+    return true;
+  }
   if (action === "audio-admin-export") {
     const drafts = cachedData.programs.filter(program => program.status === "draft");
     if (!drafts.length) toast("There are no drafts to export.");
@@ -1632,12 +1813,15 @@ if (typeof document !== "undefined" && document.addEventListener) {
     const select = event.target;
     if (!select || !select.matches || !select.matches("[data-audio-mic-select]")) return;
     selectedMicrophoneId = select.value;
+    saveMicrophoneId(selectedMicrophoneId);
     if (activeMicEngine && !activeBroadcaster) {
       await stopAdminAudioMicTest();
       await startMicTest();
     }
   });
 }
+
+if (typeof window !== "undefined") bindMicrophoneWatcher();
 
 export function renderLiveAudioAdmin() {
   return renderLiveAudioContent() + renderBroadcastActionDialog();

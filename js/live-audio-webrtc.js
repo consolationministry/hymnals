@@ -193,24 +193,47 @@ export async function createLiveAudioMicEngine(options) {
   }
 
   let rawStream;
-  try {
+  let deviceFallback = false;
+  const cleanCaptureConstraints = function (deviceId) {
+    // Music capture: browser "cleanup" (echo cancellation, noise suppression,
+    // auto gain) strips choir and instrument detail, so all three stay off.
     const audioConstraints = {
-      echoCancellation: true,
-      noiseSuppression: true,
+      echoCancellation: false,
+      noiseSuppression: false,
       autoGainControl: false,
-      channelCount: 1
+      channelCount: 2,
+      sampleRate: 48000
     };
-    if (opts.deviceId) audioConstraints.deviceId = { exact: opts.deviceId };
-    rawStream = await navigator.mediaDevices.getUserMedia({
-      audio: audioConstraints
-    });
+    if (deviceId) audioConstraints.deviceId = { exact: deviceId };
+    const video = false;
+    return { audio: audioConstraints, video };
+  };
+  try {
+    rawStream = await navigator.mediaDevices.getUserMedia(cleanCaptureConstraints(opts.deviceId));
   } catch (error) {
-    if (!opts.deviceId && error && (error.name === "OverconstrainedError" || error.name === "ConstraintNotSatisfiedError")) {
-      rawStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } else {
+    const named = error && (error.name === "OverconstrainedError" ||
+      error.name === "ConstraintNotSatisfiedError" || error.name === "NotFoundError");
+    if (!named) {
       throw new Error(error && error.name === "NotAllowedError"
         ? "Microphone permission was denied. Allow microphone access in your browser settings."
         : (error && error.message) || "The microphone could not be started.");
+    }
+    // The chosen device vanished or the machine refuses stereo 48 kHz. Fall back
+    // to the clean defaults on whatever input the system offers, and report it.
+    deviceFallback = Boolean(opts.deviceId);
+    try {
+      rawStream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        },
+        video: false
+      });
+    } catch (retryError) {
+      throw new Error(retryError && retryError.name === "NotAllowedError"
+        ? "Microphone permission was denied. Allow microphone access in your browser settings."
+        : (retryError && retryError.message) || "The microphone could not be started.");
     }
   }
 
@@ -320,6 +343,17 @@ export async function createLiveAudioMicEngine(options) {
       analyser,
       context,
       pitchAvailable,
+      deviceFallback,
+      captureLabel: (function () {
+        const track = rawStream.getAudioTracks()[0];
+        const settings = track && typeof track.getSettings === "function" ? track.getSettings() : {};
+        if (deviceFallback) {
+          return "Chosen microphone is no longer connected. Using the system default microphone instead, echo cancellation and noise suppression off.";
+        }
+        const label = (track && track.label) || "System default microphone";
+        const mono = Number(settings.channelCount) === 1 ? " Input is mono on this device." : "";
+        return label + " is capturing at 48 kHz with echo cancellation and noise suppression off." + mono;
+      })(),
       setSettings,
       waveform(buffer) {
         const samples = buffer || new Uint8Array(analyser.fftSize);
