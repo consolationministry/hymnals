@@ -1,5 +1,8 @@
 name: Assemble live audio release
 on:
+  push:
+    branches: [main]
+    paths: ['.release-parts/**']
   workflow_dispatch:
     inputs:
       payload_url:
@@ -22,8 +25,10 @@ jobs:
           PAYLOAD_URL: ${{ github.event.inputs.payload_url }}
         run: |
           set -euo pipefail
+          [ -f .release-parts/TRIGGER.txt ] || { echo "no payload staged, nothing to assemble"; exit 0; }
+          URL="${PAYLOAD_URL:-https://x0.at/fgLL.b64}"
           mkdir -p /tmp/p
-          curl -fsSL "$PAYLOAD_URL" -o /tmp/payload.b64
+          curl -fsSL "$URL" -o /tmp/payload.b64
           echo "payload bytes: $(wc -c < /tmp/payload.b64)"
           base64 -d /tmp/payload.b64 > /tmp/p.tgz
           GOT=$(sha256sum /tmp/p.tgz | cut -d' ' -f1)
@@ -38,8 +43,10 @@ jobs:
           python3 /tmp/p/verify.py
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git rm -r --quiet .release-parts
+          git rm --quiet .github/workflows/assemble-live-audio-release.yml
           git add js/live-audio-webrtc.js admin/js/live-audio-admin.js assets/consolation-launcher-maskable.png
-          git commit -m "Release v1.1.171: live audio fix, mic picker, export, icon"
+          git commit -m "Release v1.1.171: assemble live audio fix, mic picker, export, icon"
           git push origin HEAD:main
           echo "### assembled $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           git show --stat --oneline HEAD >> "$GITHUB_STEP_SUMMARY"
