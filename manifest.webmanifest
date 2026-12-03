@@ -1,24 +1,35 @@
 {
-  "name": "Consolation Evangelical and Revival Church Hymnal",
-  "short_name": "Consolation Hymnal",
-  "description": "Read and search the church hymnal, even without an internet connection.",
-  "start_url": "./hymnal.html",
-  "scope": "./",
+  "id": "/hymnal.html",
+  "name": "C&S Hymnal",
+  "short_name": "Hymnal",
+  "description": "Read, search and sing along with the Consolation Evangelical and Revival Church hymnal, English and Yoruba, with live audio and offline reading.",
+  "start_url": "/hymnal.html",
+  "scope": "/",
   "display": "standalone",
+  "orientation": "portrait-primary",
   "background_color": "#f8f6fa",
   "theme_color": "#f8f6fa",
+  "lang": "en",
+  "dir": "ltr",
+  "categories": ["books", "education", "lifestyle"],
   "icons": [
     {
-      "src": "./assets/consolation-launcher-192.png",
+      "src": "/assets/consolation-launcher-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "./assets/consolation-launcher.png",
+      "src": "/assets/consolation-launcher.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
+    },
+    {
+      "src": "/assets/consolation-launcher-maskable.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }
