@@ -1,4 +1,4 @@
-export const GROQ_API_KEY_STORAGE_KEY="consolation-hymnal-groq-api-key";
+export const GROQ_API_KEY_STORAGE_KEY = "consolation-hymnal-groq-api-key";
 export const GROQ_HYMN_MODEL = "openai/gpt-oss-20b";
 export const GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions";
 export const GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models";
