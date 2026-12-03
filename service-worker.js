@@ -1,4 +1,4 @@
-const CACHE_NAME = "consolation-hymnal-1.1.170-unified";
+const CACHE_NAME = "consolation-hymnal-1.1.171-unified";
 const PRECACHE_URLS = [
   "./",
   "./index.html",
@@ -9,6 +9,7 @@ const PRECACHE_URLS = [
   "./css/live-audio.css",
   "./assets/consolation-launcher.png",
   "./assets/consolation-launcher-192.png",
+  "./assets/consolation-launcher-maskable.png",
   "./assets/splash-chime.wav",
   "./data/uploaded-hymns.js",
   "./data/uploaded-yoruba-hymns.js",
@@ -67,6 +68,10 @@ self.addEventListener("fetch", function (event) {
   const request = event.request;
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin) return;
+
+  // The admin console is intentionally left to the network: cached admin code
+  // must never be served after a deploy, so skip every /admin/ request here.
+  if (url.pathname.indexOf("/admin/") !== -1) return;
 
   if (request.mode === "navigate") {
     event.respondWith(
