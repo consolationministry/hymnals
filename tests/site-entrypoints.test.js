@@ -52,7 +52,7 @@ test("the hymn reader remains the web, PWA, and native Android launch page", asy
   const manifest = JSON.parse(manifestText);
   const capacitor = JSON.parse(capacitorText);
   assert.ok(reader.includes("./js/app.js"));
-  assert.equal(manifest.start_url, "./hymnal.html");
+  assert.equal(manifest.start_url, "/hymnal.html");
   assert.equal(capacitor.server.appStartPath, "/hymnal.html");
 });
 
