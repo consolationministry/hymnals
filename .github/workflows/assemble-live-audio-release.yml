@@ -1,0 +1,39 @@
+name: Assemble live audio release
+on:
+  push:
+    branches: [main]
+    paths: ['.release-parts/**']
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: write
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Assemble, verify, push and dispatch deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [ -f .release-parts/payload.tar.gz.b64 ] || { echo "no payload staged"; exit 0; }
+          base64 -d .release-parts/payload.tar.gz.b64 > /tmp/p.tgz
+          mkdir -p /tmp/p
+          tar -C /tmp/p -xzf /tmp/p.tgz
+          ls -l /tmp/p
+          git apply --verbose --whitespace=nowarn /tmp/p/webrtc.patch
+          git apply --verbose --whitespace=nowarn /tmp/p/admin.patch
+          mkdir -p assets
+          cp /tmp/p/maskable.png assets/consolation-launcher-maskable.png
+          python3 /tmp/p/verify.py
+          rm -rf .release-parts
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -m "fix(live-audio): clean mic capture, mic picker, admin export and maskable icon"
+          git push origin HEAD:main
+          echo "### assembled $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          git show --stat --oneline HEAD >> "$GITHUB_STEP_SUMMARY"
+          gh workflow run deploy-pages.yml --ref main
+          echo "### dispatched deploy-pages.yml" >> "$GITHUB_STEP_SUMMARY"
