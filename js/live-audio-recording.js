@@ -5,6 +5,7 @@ const RECORDING_MIME_TYPES = [
   "audio/webm",
   "audio/ogg"
 ];
+const RECORDING_BITS_PER_SECOND = 256000;
 
 function chooseMimeType(Recorder) {
   if (typeof Recorder.isTypeSupported !== "function") return "";
@@ -35,7 +36,10 @@ export function startLiveAudioRecording(stream, Recorder = globalThis.MediaRecor
   }
 
   const mimeType = chooseMimeType(Recorder);
-  const recorderOptions = { audioBitsPerSecond: 64000 };
+  // 256 kbps keeps choral detail and cymbals intact; the old 64 kbps setting
+  // was a speech-grade bitrate. audio/webm;codecs=opus is preferred above so
+  // Opus keeps both captured channels.
+  const recorderOptions = { audioBitsPerSecond: RECORDING_BITS_PER_SECOND };
   if (mimeType) recorderOptions.mimeType = mimeType;
   const recorder = new Recorder(stream, recorderOptions);
   const chunks = [];
