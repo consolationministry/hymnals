@@ -15,6 +15,12 @@ if (appVersion !== packageJson.version) {
 await mkdir(path.join(dist, "assets"), { recursive: true });
 await copyFile(path.join(root, "assets/consolation-launcher.png"), path.join(dist, "assets/consolation-launcher.png"));
 await copyFile(path.join(root, "assets/consolation-launcher-192.png"), path.join(dist, "assets/consolation-launcher-192.png"));
+// Maskable launcher icon. The source PNG is stored as base64 text so it can be
+// committed through text-only tooling; the build decodes it back into a real PNG.
+await writeFile(
+  path.join(dist, "assets/consolation-launcher-maskable.png"),
+  Buffer.from((await readFile(path.join(root, "assets/consolation-launcher-maskable.b64"), "utf8")).replace(/\s+/g, ""), "base64")
+);
 await copyFile(path.join(root, "assets/demo-church-mark.svg"), path.join(dist, "assets/demo-church-mark.svg"));
 
 // GitHub Pages must include the separate static admin app and the source modules it imports.
