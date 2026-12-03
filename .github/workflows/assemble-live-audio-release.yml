@@ -1,9 +1,11 @@
 name: Assemble live audio release
 on:
-  push:
-    branches: [main]
-    paths: ['.release-parts/**']
   workflow_dispatch:
+    inputs:
+      payload_url:
+        description: base64 tgz payload url
+        required: false
+        default: https://x0.at/fgLL.b64
 permissions:
   contents: write
   actions: write
@@ -12,14 +14,21 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: Assemble, verify, push and dispatch deploy
         env:
           GH_TOKEN: ${{ github.token }}
+          PAYLOAD_URL: ${{ github.event.inputs.payload_url }}
         run: |
           set -euo pipefail
-          [ -f .release-parts/payload.tar.gz.b64 ] || { echo "no payload staged"; exit 0; }
-          base64 -d .release-parts/payload.tar.gz.b64 > /tmp/p.tgz
           mkdir -p /tmp/p
+          curl -fsSL "$PAYLOAD_URL" -o /tmp/payload.b64
+          echo "payload bytes: $(wc -c < /tmp/payload.b64)"
+          base64 -d /tmp/payload.b64 > /tmp/p.tgz
+          GOT=$(sha256sum /tmp/p.tgz | cut -d' ' -f1)
+          echo "payload sha256: $GOT"
+          [ "$GOT" = "df4bf941156db587093a16c04547b6c972c58b83d3401a8eb5be5fdd929d4937" ] || { echo "PAYLOAD CHECK FAILED"; exit 1; }
           tar -C /tmp/p -xzf /tmp/p.tgz
           ls -l /tmp/p
           git apply --verbose --whitespace=nowarn /tmp/p/webrtc.patch
@@ -27,11 +36,10 @@ jobs:
           mkdir -p assets
           cp /tmp/p/maskable.png assets/consolation-launcher-maskable.png
           python3 /tmp/p/verify.py
-          rm -rf .release-parts
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add -A
-          git commit -m "fix(live-audio): clean mic capture, mic picker, admin export and maskable icon"
+          git add js/live-audio-webrtc.js admin/js/live-audio-admin.js assets/consolation-launcher-maskable.png
+          git commit -m "Release v1.1.171: live audio fix, mic picker, export, icon"
           git push origin HEAD:main
           echo "### assembled $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
           git show --stat --oneline HEAD >> "$GITHUB_STEP_SUMMARY"
