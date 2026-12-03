@@ -441,3 +441,38 @@ export async function loadAdminLiveAudioBursts(programId, afterId) {
     createdAt: String(row.created_at || "")
   })).filter(row => row.id > 0);
 }
+
+// Admin export: resolves a download URL for any stored broadcast audio, whether
+// the programme is published, a draft, or still live. The server checks that the
+// reference really is that row's own stored recording before signing it.
+export async function resolveAdminLiveAudioDownloadUrl(reference) {
+  const asset = parseCloudinaryLiveAudioReference(reference);
+  if (!asset) return "";
+  const result = await supabaseRequest("functions/v1/cloudinary-live-audio", {
+    method: "POST",
+    body: {
+      action: "resolve-download-url",
+      kind: asset.kind,
+      programId: asset.programId,
+      sessionId: asset.sessionId,
+      segmentIndex: asset.segmentIndex,
+      format: asset.format
+    }
+  });
+  const raw = result && typeof result.url === "string" ? result.url : "";
+  let url;
+  try { url = new URL(raw); }
+  catch (error) { throw new Error("This recording could not be prepared for download."); }
+  if (url.protocol !== "https:" || url.hostname !== "res.cloudinary.com") {
+    throw new Error("This recording could not be prepared for download.");
+  }
+  return url.href;
+}
+
+export function liveAudioExportFilename(program, extension) {
+  const title = String(program && program.title || "broadcast")
+    .normalize("NFKD").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-").slice(0, 60) || "broadcast";
+  const date = String(program && program.date || "").slice(0, 10) || "undated";
+  const ext = String(extension || "webm").replace(/[^a-z0-9]/gi, "") || "webm";
+  return title + "-" + date + "." + ext;
+}
